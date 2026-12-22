@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mental Health AI · model tester</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #ffffff; --ink: #1d2a26; --muted: #66736e; --line: #dfe3dc;
+    --accent: #1f6f5c; --accent-soft: #e3f0eb; --bar: #c9ded6; --warn: #b3432f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #131917; --card: #1c2421; --ink: #e8eeea; --muted: #94a39c; --line: #2d3833;
+            --accent: #6fc7ad; --accent-soft: #23342e; --bar: #2f4a41; --warn: #f08a75; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  .card + .card { margin-top: 16px; }
+  label, legend { display: block; font-size: 0.8rem; font-weight: 600; color: var(--muted);
+          text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; padding: 0; }
+  fieldset { border: 0; padding: 0; margin: 0 0 20px; }
+  .models { display: flex; flex-wrap: wrap; gap: 8px; }
+  .models input { position: absolute; opacity: 0; }
+  .models span { display: block; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px;
+                 cursor: pointer; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink); font-size: 0.95rem; }
+  .models input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--card); }
+  .models input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  textarea { width: 100%; min-height: 120px; resize: vertical; padding: 12px 14px; border-radius: 10px;
+             border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
+  textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+  .hint { color: var(--muted); font-size: 0.85rem; }
+  button { background: var(--accent); color: var(--card); border: 0; border-radius: 10px; padding: 10px 22px;
+           font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: 0.55; cursor: progress; }
+  .answer { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 2px; }
+  .meta { color: var(--muted); font-size: 0.85rem; margin: 0 0 18px; }
+  .score { display: grid; grid-template-columns: 190px 1fr 52px; align-items: center; gap: 10px; margin: 7px 0; font-size: 0.92rem; }
+  .track { height: 8px; background: var(--accent-soft); border-radius: 99px; overflow: hidden; }
+  .fill { height: 100%; background: var(--bar); border-radius: 99px; }
+  .score.top .fill { background: var(--accent); }
+  .score.top .name { font-weight: 600; }
+  .pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .error { color: var(--warn); margin: 0; }
+  .empty { color: var(--muted); margin: 0; }
+  @media (max-width: 520px) { .score { grid-template-columns: 120px 1fr 48px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mental Health AI</h1>
+  <p class="sub">Pick a classifier, type an English message, and see what the model returns.</p>
+
+  <form class="card" id="form">
+    <fieldset>
+      <legend>Model</legend>
+      <div class="models" id="models"></div>
+    </fieldset>
+    <label for="text">Message</label>
+    <textarea id="text" maxlength="2000" placeholder="e.g. my boss keeps piling on work and I can't sleep" required></textarea>
+    <div class="row">
+      <span class="hint">Ctrl/⌘ + Enter to send</span>
+      <button id="send" type="submit">Classify</button>
+    </div>
+  </form>
+
+  <section class="card" aria-live="polite">
+    <label>Output</label>
+    <div id="output"><p class="empty">Nothing yet. Send a message to see the prediction.</p></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+const message = (cls, text) => $("output").replaceChildren(el("p", cls, text));
+
+async function loadModels() {
+  const res = await fetch("/api/models");
+  const models = await res.json();
+  if (!models.length) return message("error", "No models are deployed on this server.");
+  $("models").replaceChildren(...models.map((m, i) => {
+    const wrap = el("label");
+    const input = el("input");
+    input.type = "radio"; input.name = "model"; input.value = m.id; input.checked = i === 0;
+    input.title = "Labels: " + m.labels.join(", ");
+    wrap.append(input, el("span", "", m.title));
+    return wrap;
+  }));
+}
+
+function render(data) {
+  const rows = data.scores.map((s, i) => {
+    const row = el("div", "score" + (i === 0 ? " top" : ""));
+    const track = el("div", "track");
+    const fill = el("div", "fill");
+    fill.style.width = (s.score * 100).toFixed(1) + "%";
+    track.append(fill);
+    row.append(el("span", "name", s.label), track, el("span", "pct", (s.score * 100).toFixed(1) + "%"));
+    return row;
+  });
+  $("output").replaceChildren(
+    el("p", "answer", data.label),
+    el("p", "meta", `${data.model} · model time ${data.latency_ms} ms`),
+    ...rows,
+  );
+}
+
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const model = document.querySelector("input[name=model]:checked");
+  const text = $("text").value.trim();
+  if (!model || !text) return;
+  $("send").disabled = true;
+  try {
+    const res = await fetch("/api/predict", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: model.value, text }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The server rejected the request.");
+    render(data);
+  } catch (err) {
+    message("error", "Could not get a prediction: " + err.message);
+  } finally {
+    $("send").disabled = false;
+  }
+});
+
+$("text").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) $("form").requestSubmit();
+});
+
+loadModels().catch(() => message("error", "Could not reach the server. If it was asleep, wait a minute and reload."));
+</script>
+</body>
+</html>
